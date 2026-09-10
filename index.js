@@ -187,7 +187,6 @@ async function checkYoutube() {
     }
 
     if (video.id !== lastVideoId) {
-      // 最後の通知から1時間以内なら送信しない
       if (lastVideoNotifiedAt && Date.now() - lastVideoNotifiedAt < 60 * 60 * 1000) {
         console.log("1時間インターバル中のためスキップ:", video.title);
         return;
@@ -235,7 +234,15 @@ async function fetchLatestSnapshot() {
   const snap = json.versions.find(v => v.type === "snapshot");
   if (!snap) return null;
 
-  const articleSlug = snap.id.toLowerCase().replace(/\./g, "-");
+  // "26.3-pre-3"  → "minecraft-26-3-pre-release-3"
+  // "26.1-rc-1"   → "minecraft-26-1-release-candidate-1"
+  // "26.3-snapshot-2" → "minecraft-26-3-snapshot-2"
+  const articleSlug = snap.id
+    .toLowerCase()
+    .replace(/\./g, "-")
+    .replace(/-rc-/, "-release-candidate-")
+    .replace(/-pre-/, "-pre-release-");
+
   const url = `${MC_ARTICLE_BASE}minecraft-${articleSlug}`;
 
   const year = new Date(snap.releaseTime).getFullYear();
