@@ -424,7 +424,7 @@ async function sendMinecraftPost(snap, options = {}) {
 
   // Twitter(現𝕏) の投稿画面を、本文入りで開くリンク
   const TYPE_JA = {
-    "Release": "正式版",
+    "Release": "正式リリース",
     "Snapshot": "スナップショット",
     "Pre-release": "プレリリース",
     "Release Candidate": "RC",
@@ -433,9 +433,9 @@ async function sendMinecraftPost(snap, options = {}) {
   const typeJa = TYPE_JA[snap.type] ?? snap.type;
   const tweetText = [
     `📢 Minecraft ${typeJa} が公開！✨`,
-    `🏷️ ${snap.id}`,
+    `🏷️ version ${snap.id}`,
     "",
-    `🔗 ${snap.url}`
+    snap.url
   ].join("\n");
   let tweetUrl = `https://x.com/intent/post?text=${encodeURIComponent(tweetText)}`;
   // ボタンのURLは512文字まで。超える場合は短い本文に切り替える
