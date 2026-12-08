@@ -96,11 +96,33 @@ client.on("messageCreate", async (message) => {
     return;
   }
 
+  // 本番送信：Minecraft通知チャンネルにメンション・公開ありで送る（管理者のみ）
+  if (content === "!snappost") {
+    if (!message.member.permissions.has(PermissionFlagsBits.Administrator)) {
+      await message.reply("このコマンドは管理者のみ使用できます");
+      return;
+    }
+    try {
+      const snap = await fetchLatestSnapshot();
+      if (!snap) {
+        await message.reply("Minecraftのバージョン情報が見つかりませんでした");
+        return;
+      }
+      await sendMinecraftPost(snap);
+      lastSnapshotId = snap.id; // 自動通知と重複しないように記録
+      await message.reply(`${snap.id} の通知を <#${MC_CHANNEL_ID}> に送信しました`);
+    } catch (err) {
+      console.error("!snappost エラー:", err);
+      await message.reply(`送信に失敗しました\nエラー: \`${err.message}\``);
+    }
+    return;
+  }
+
   if (content === "!snap" || content === "!snapshot") {
     try {
       const snap = await fetchLatestSnapshot();
       if (!snap) {
-        await message.reply("Snapshot / Pre-release / Preview が見つかりませんでした");
+        await message.reply("Minecraftのバージョン情報が見つかりませんでした");
         return;
       }
       // テスト用：実行したチャンネルに送信（メンション・公開なし）
@@ -272,28 +294,34 @@ async function fetchLatestSnapshot() {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const json = await res.json();
 
-  const snap = json.versions.find(v => v.type === "snapshot");
+  // versions は新しい順。正式版とスナップショット系のうち一番新しいものを使う
+  const snap = json.versions.find(v => v.type === "release" || v.type === "snapshot");
   if (!snap) return null;
+  const isRelease = snap.type === "release";
 
-  // "26.3-pre-3"  → "minecraft-26-3-pre-release-3"
-  // "26.1-rc-1"   → "minecraft-26-1-release-candidate-1"
+  // "26.4"            → "minecraft-java-edition-26-4"（正式版）
+  // "26.3-pre-3"      → "minecraft-26-3-pre-release-3"
+  // "26.1-rc-1"       → "minecraft-26-1-release-candidate-1"
   // "26.3-snapshot-2" → "minecraft-26-3-snapshot-2"
-  const articleSlug = snap.id
+  const versionSlug = snap.id
     .toLowerCase()
     .replace(/\./g, "-")
     .replace(/-rc-/, "-release-candidate-")
     .replace(/-pre-/, "-pre-release-");
+  const articleSlug = isRelease
+    ? `minecraft-java-edition-${versionSlug}`
+    : `minecraft-${versionSlug}`;
 
-  const url = `${MC_ARTICLE_BASE}minecraft-${articleSlug}`;
+  const url = `${MC_ARTICLE_BASE}${articleSlug}`;
 
   const year = new Date(snap.releaseTime).getFullYear();
-  const image = `https://www.minecraft.net/content/dam/minecraftnet/article-asset/${year}/minecraft-${articleSlug}/new-article-hero-image.jpg`;
+  const image = `https://www.minecraft.net/content/dam/minecraftnet/article-asset/${year}/${articleSlug}/new-article-hero-image.jpg`;
 
   return {
     id: snap.id,
     releaseTime: snap.releaseTime,
     url,
-    type: detectType(snap.id),
+    type: isRelease ? "Release" : detectType(snap.id),
     image
   };
 }
@@ -327,7 +355,9 @@ async function sendMinecraftPost(snap, options = {}) {
 
   const embed = new EmbedBuilder()
     .setColor(0x4CAF50)
-    .setTitle(`🧪 新しいMinecraft ${snap.type} が公開されました！`)
+    .setTitle(snap.type === "Release"
+      ? `🎉 Minecraft Java Edition ${snap.id} が正式リリースされました！`
+      : `🧪 新しいMinecraft ${snap.type} が公開されました！`)
     .setDescription(`**${snap.id}** (${released})`)
     .setURL(snap.url);
 
@@ -341,6 +371,7 @@ async function sendMinecraftPost(snap, options = {}) {
 
   // Twitter(現𝕏) の投稿画面を、本文入りで開くリンク
   const TYPE_JA = {
+    "Release": "正式版",
     "Snapshot": "スナップショット",
     "Pre-release": "プレリリース",
     "Release Candidate": "RC",
