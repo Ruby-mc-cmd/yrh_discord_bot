@@ -103,7 +103,7 @@ client.on("messageCreate", async (message) => {
         await message.reply("Snapshot / Pre-release / Preview が見つかりませんでした");
         return;
       }
-      // !snap は実行したチャンネルに、メンションなし・公開なしで送る
+      // テスト用：実行したチャンネルに送信（メンション・公開なし）
       await sendMinecraftPost(snap, { channel: message.channel, test: true });
     } catch (err) {
       console.error("!snapshot エラー:", err);
@@ -114,7 +114,6 @@ client.on("messageCreate", async (message) => {
 });
 
 // ========== ボタン ==========
-const BUTTON_COPY_LINK = "mc_copy_link";
 const BUTTON_TOGGLE_NOTIFY = "mc_toggle_notify";
 const MC_NOTIFY_ROLE_ID = "1522070352841277620";
 
@@ -122,19 +121,7 @@ client.on("interactionCreate", async (interaction) => {
   if (!interaction.isButton()) return;
 
   try {
-    // 🔗 リンクをコピー：押した人にだけ記事のURLを表示する
-    if (interaction.customId === BUTTON_COPY_LINK) {
-      const url = interaction.message.embeds[0]?.url;
-      await interaction.reply({
-        content: url
-          ? `記事のリンクです（スマホは長押し、PCは選択してコピーしてください）\n\`\`\`\n${url}\n\`\`\``
-          : "リンクが見つかりませんでした",
-        flags: MessageFlags.Ephemeral
-      });
-      return;
-    }
-
-    // 🔔 通知オン/オフ：スナップショット通知のロールを付けたり外したりする
+    // 通知オン/オフ：通知ロールを付け外しする
     if (interaction.customId === BUTTON_TOGGLE_NOTIFY) {
       if (!interaction.inGuild()) return;
       const member = await interaction.guild.members.fetch(interaction.user.id);
@@ -328,8 +315,8 @@ async function sendVideo(video) {
   );
 }
 
-// options.channel: 送り先（省略時はMinecraft通知チャンネル）
-// options.test: true ならロールのメンションとアナウンス公開をしない
+// options.channel : 送信先（省略時はMinecraft通知チャンネル）
+// options.test    : true ならメンション・公開をしない
 async function sendMinecraftPost(snap, options = {}) {
   const channel = options.channel ?? await client.channels.fetch(MC_CHANNEL_ID);
   if (!channel?.isTextBased()) return;
@@ -344,8 +331,7 @@ async function sendMinecraftPost(snap, options = {}) {
     .setDescription(`**${snap.id}** (${released})`)
     .setURL(snap.url);
 
-  // 記事画像はボットが自分でダウンロードしてファイルとして添付する
-  // （まだ公開されていない／minecraft.net に拒否される場合でも、通知自体は送る）
+  // 記事画像をダウンロードして添付（取得できなくても通知は送信する）
   const imageBuffer = snap.image ? await fetchImage(snap.image) : null;
   const files = [];
   if (imageBuffer) {
@@ -353,7 +339,7 @@ async function sendMinecraftPost(snap, options = {}) {
     embed.setImage(`attachment://${IMAGE_FILE_NAME}`);
   }
 
-  // X（旧Twitter）の投稿画面を、文章入り状態で開くリンク
+  // Twitter(現𝕏) の投稿画面を、本文入りで開くリンク
   const TYPE_JA = {
     "Snapshot": "スナップショット",
     "Pre-release": "プレリリース",
@@ -368,7 +354,7 @@ async function sendMinecraftPost(snap, options = {}) {
     `🔗 ${snap.url}`
   ].join("\n");
   let tweetUrl = `https://x.com/intent/post?text=${encodeURIComponent(tweetText)}`;
-  // Discordのボタンに入るURLは512文字まで。超えたら装飾なしの短い文章にする
+  // ボタンのURLは512文字まで。超える場合は短い本文に切り替える
   if (tweetUrl.length > 512) {
     const shortText = `Minecraft ${snap.id}\n${snap.url}`;
     tweetUrl = `https://x.com/intent/post?text=${encodeURIComponent(shortText)}`;
@@ -377,13 +363,8 @@ async function sendMinecraftPost(snap, options = {}) {
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setStyle(ButtonStyle.Link)
-      .setLabel("ツイートする")
+      .setLabel("Twitter(現𝕏)でTweet")
       .setURL(tweetUrl),
-    new ButtonBuilder()
-      .setStyle(ButtonStyle.Secondary)
-      .setCustomId(BUTTON_COPY_LINK)
-      .setEmoji("🔗")
-      .setLabel("リンクをコピー"),
     new ButtonBuilder()
       .setStyle(ButtonStyle.Secondary)
       .setCustomId(BUTTON_TOGGLE_NOTIFY)
@@ -398,7 +379,7 @@ async function sendMinecraftPost(snap, options = {}) {
     files
   });
 
-  // 画像が取れなかったときは、あとで取りに行ってメッセージに追加する
+  // 画像が取れなかった場合は、後から再取得してメッセージに追加
   if (!imageBuffer && snap.image) retryAddImage(msg, embed, snap.image);
 
   if (!options.test) {
@@ -408,8 +389,8 @@ async function sendMinecraftPost(snap, options = {}) {
 
 // ========== 記事画像 ==========
 const IMAGE_FILE_NAME = "minecraft-article.jpg";
-const IMAGE_RETRY_INTERVAL = 5 * 60 * 1000; // 5分おきに
-const IMAGE_RETRY_MAX = 12;                 // 最大12回（約1時間）
+const IMAGE_RETRY_INTERVAL = 5 * 60 * 1000; // 再取得の間隔（5分）
+const IMAGE_RETRY_MAX = 12;                 // 再取得の最大回数（約1時間分）
 
 async function fetchImage(url) {
   try {
