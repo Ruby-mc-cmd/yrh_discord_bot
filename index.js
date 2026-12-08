@@ -1,6 +1,6 @@
 import {
   Client, GatewayIntentBits, EmbedBuilder, PermissionFlagsBits, Partials,
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, MessageFlags
 } from "discord.js";
 
 const client = new Client({
@@ -110,6 +110,57 @@ client.on("messageCreate", async (message) => {
       await message.reply(`Minecraft情報の取得に失敗しました\nエラー: \`${err.message}\``);
     }
     return;
+  }
+});
+
+// ========== ボタン ==========
+const BUTTON_COPY_LINK = "mc_copy_link";
+const BUTTON_TOGGLE_NOTIFY = "mc_toggle_notify";
+const MC_NOTIFY_ROLE_ID = "1522070352841277620";
+
+client.on("interactionCreate", async (interaction) => {
+  if (!interaction.isButton()) return;
+
+  try {
+    // 🔗 リンクをコピー：押した人にだけ記事のURLを表示する
+    if (interaction.customId === BUTTON_COPY_LINK) {
+      const url = interaction.message.embeds[0]?.url;
+      await interaction.reply({
+        content: url
+          ? `記事のリンクです（スマホは長押し、PCは選択してコピーしてください）\n\`\`\`\n${url}\n\`\`\``
+          : "リンクが見つかりませんでした",
+        flags: MessageFlags.Ephemeral
+      });
+      return;
+    }
+
+    // 🔔 通知オン/オフ：スナップショット通知のロールを付けたり外したりする
+    if (interaction.customId === BUTTON_TOGGLE_NOTIFY) {
+      if (!interaction.inGuild()) return;
+      const member = await interaction.guild.members.fetch(interaction.user.id);
+      if (member.roles.cache.has(MC_NOTIFY_ROLE_ID)) {
+        await member.roles.remove(MC_NOTIFY_ROLE_ID);
+        await interaction.reply({
+          content: "🔕 Minecraftの更新通知をオフにしました",
+          flags: MessageFlags.Ephemeral
+        });
+      } else {
+        await member.roles.add(MC_NOTIFY_ROLE_ID);
+        await interaction.reply({
+          content: "🔔 Minecraftの更新通知をオンにしました",
+          flags: MessageFlags.Ephemeral
+        });
+      }
+      console.log(`通知ボタン: ${interaction.user.tag}`);
+    }
+  } catch (err) {
+    console.error("ボタン処理エラー:", err.message);
+    if (!interaction.replied) {
+      await interaction.reply({
+        content: "処理に失敗しました。時間をおいてもう一度お試しください",
+        flags: MessageFlags.Ephemeral
+      }).catch(() => {});
+    }
   }
 });
 
@@ -306,25 +357,20 @@ async function sendMinecraftPost(snap, options = {}) {
   const TYPE_JA = {
     "Snapshot": "スナップショット",
     "Pre-release": "プレリリース",
-    "Release Candidate": "リリース候補",
+    "Release Candidate": "RC",
     "Preview": "プレビュー"
   };
   const typeJa = TYPE_JA[snap.type] ?? snap.type;
-  // ハッシュタグには空白やハイフンが使えないので詰める（例: "Pre-release" → "PreRelease"）
-  const typeTag = "#" + snap.type
-    .split(/[\s-]+/)
-    .map(w => w.charAt(0).toUpperCase() + w.slice(1))
-    .join("");
   const tweetText = [
-    `📢 Minecraft ${typeJa} ${snap.id} が公開されました！✨`,
+    `📢 Minecraft ${typeJa} が公開！✨`,
+    `🏷️ ${snap.id}`,
     "",
-    `🔗 ${snap.url}`,
-    `#Minecraft ${typeTag}`
+    `🔗 ${snap.url}`
   ].join("\n");
   let tweetUrl = `https://x.com/intent/post?text=${encodeURIComponent(tweetText)}`;
   // Discordのボタンに入るURLは512文字まで。超えたら装飾なしの短い文章にする
   if (tweetUrl.length > 512) {
-    const shortText = `Minecraft ${snap.id}\n${snap.url}\n#Minecraft ${typeTag}`;
+    const shortText = `Minecraft ${snap.id}\n${snap.url}`;
     tweetUrl = `https://x.com/intent/post?text=${encodeURIComponent(shortText)}`;
   }
 
@@ -332,7 +378,17 @@ async function sendMinecraftPost(snap, options = {}) {
     new ButtonBuilder()
       .setStyle(ButtonStyle.Link)
       .setLabel("ツイートする")
-      .setURL(tweetUrl)
+      .setURL(tweetUrl),
+    new ButtonBuilder()
+      .setStyle(ButtonStyle.Secondary)
+      .setCustomId(BUTTON_COPY_LINK)
+      .setEmoji("🔗")
+      .setLabel("リンクをコピー"),
+    new ButtonBuilder()
+      .setStyle(ButtonStyle.Secondary)
+      .setCustomId(BUTTON_TOGGLE_NOTIFY)
+      .setEmoji("🔔")
+      .setLabel("通知オン/オフ")
   );
 
   const msg = await channel.send({
