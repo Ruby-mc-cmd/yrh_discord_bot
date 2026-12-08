@@ -1,6 +1,7 @@
 import {
   Client, GatewayIntentBits, EmbedBuilder, PermissionFlagsBits, Partials,
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, MessageFlags
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, MessageFlags,
+  ActivityType
 } from "discord.js";
 
 const client = new Client({
@@ -19,6 +20,7 @@ const CHANNEL_ID = process.env.CHANNEL_ID;
 const MC_CHANNEL_ID = "1519156682209497209";
 const PANEL_CHANNEL_ID = "1522069540308123780";
 
+const YOUTUBE_CHANNEL_ID = "UCNfndWRyWneyURFe9_I9jLg"; // ゆるひラボ
 const YOUTUBE_RSS_URL =
   "https://www.youtube.com/feeds/videos.xml?channel_id=UCNfndWRyWneyURFe9_I9jLg";
 const MC_VERSION_API =
@@ -44,11 +46,62 @@ let latestSnapshot = null;
 
 client.once("clientReady", async () => {
   console.log(`Logged in as ${client.user.tag}`);
+  setStatus("idle", "⏳ 起動中…");
+
   await checkYoutube();
   await checkMinecraft();
+
+  // 起動完了をステータスに表示（日本時間の起動時刻つき）
+  const startedAt = new Date().toLocaleString("ja-JP", {
+    timeZone: "Asia/Tokyo", month: "numeric", day: "numeric",
+    hour: "2-digit", minute: "2-digit"
+  });
+  setStatus("online", `✅ 起動完了（${startedAt}）`);
+  console.log("起動完了:", startedAt);
+
+  // 起動完了は3分だけ表示し、そのあと登録者数を1時間おきに表示
+  setTimeout(() => {
+    updateSubscriberStatus();
+    setInterval(updateSubscriberStatus, 60 * 60 * 1000);
+  }, 3 * 60 * 1000);
+
   setInterval(checkYoutube, 5 * 60 * 1000);
   setInterval(checkMinecraft, 60 * 1000);
 });
+
+// ボットのステータス（カスタムステータス）を変更する
+function setStatus(status, text) {
+  client.user.setPresence({
+    status,
+    activities: [{ type: ActivityType.Custom, name: "custom", state: text }]
+  });
+}
+
+// ゆるひラボの登録者数を取得してステータスに表示する
+// （APIは使わず、動画チェックと同じようにYouTubeのページを読み取る）
+async function updateSubscriberStatus() {
+  try {
+    const res = await fetch(`https://www.youtube.com/channel/${YOUTUBE_CHANNEL_ID}`, {
+      headers: {
+        "User-Agent": YOUTUBE_HEADERS["User-Agent"],
+        "Accept-Language": "ja-JP,ja;q=0.9",
+        "Cookie": "CONSENT=YES+1; SOCS=CAI" // 同意画面をスキップ
+      }
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const html = await res.text();
+
+    // 例: 「チャンネル登録者数 1.23万人」
+    const match = html.match(/チャンネル登録者数\s*([\d.,]+\s*(?:万|億)?)\s*人/);
+    if (!match) throw new Error("ページから登録者数を見つけられませんでした");
+
+    const count = match[1].replace(/\s/g, "");
+    setStatus("online", `📺 ゆるひラボ 登録者 ${count}人`);
+    console.log("登録者数を更新:", count);
+  } catch (err) {
+    console.error("登録者数の取得エラー:", err.message);
+  }
+}
 
 // ========== コマンド ==========
 client.on("messageCreate", async (message) => {
