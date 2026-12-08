@@ -103,8 +103,8 @@ client.on("messageCreate", async (message) => {
         await message.reply("Snapshot / Pre-release / Preview が見つかりませんでした");
         return;
       }
-      await sendMinecraftPost(snap);
-      await message.reply("最新Minecraft記事を送信しました");
+      // !snap は実行したチャンネルに、メンションなし・公開なしで送る
+      await sendMinecraftPost(snap, { channel: message.channel, test: true });
     } catch (err) {
       console.error("!snapshot エラー:", err);
       await message.reply(`Minecraft情報の取得に失敗しました\nエラー: \`${err.message}\``);
@@ -277,8 +277,10 @@ async function sendVideo(video) {
   );
 }
 
-async function sendMinecraftPost(snap) {
-  const channel = await client.channels.fetch(MC_CHANNEL_ID);
+// options.channel: 送り先（省略時はMinecraft通知チャンネル）
+// options.test: true ならロールのメンションとアナウンス公開をしない
+async function sendMinecraftPost(snap, options = {}) {
+  const channel = options.channel ?? await client.channels.fetch(MC_CHANNEL_ID);
   if (!channel?.isTextBased()) return;
 
   const released = new Date(snap.releaseTime).toLocaleDateString("ja-JP", {
@@ -334,7 +336,7 @@ async function sendMinecraftPost(snap) {
   );
 
   const msg = await channel.send({
-    content: `<@&1522070352841277620>`,
+    content: options.test ? undefined : `<@&1522070352841277620>`,
     embeds: [embed],
     components: [row],
     files
@@ -343,7 +345,9 @@ async function sendMinecraftPost(snap) {
   // 画像が取れなかったときは、あとで取りに行ってメッセージに追加する
   if (!imageBuffer && snap.image) retryAddImage(msg, embed, snap.image);
 
-  await msg.crosspost().catch(err => console.error("公開エラー:", err.message));
+  if (!options.test) {
+    await msg.crosspost().catch(err => console.error("公開エラー:", err.message));
+  }
 }
 
 // ========== 記事画像 ==========
