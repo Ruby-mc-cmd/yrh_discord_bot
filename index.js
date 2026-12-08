@@ -1,4 +1,7 @@
-import { Client, GatewayIntentBits, EmbedBuilder, PermissionFlagsBits, Partials } from "discord.js";
+import {
+  Client, GatewayIntentBits, EmbedBuilder, PermissionFlagsBits, Partials,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder
+} from "discord.js";
 
 const client = new Client({
   intents: [
@@ -288,14 +291,112 @@ async function sendMinecraftPost(snap) {
     .setDescription(`**${snap.id}** (${released})`)
     .setURL(snap.url);
 
-  if (snap.image) embed.setImage(snap.image);
+  // 記事画像はボットが自分でダウンロードしてファイルとして添付する
+  // （まだ公開されていない／minecraft.net に拒否される場合でも、通知自体は送る）
+  const imageBuffer = snap.image ? await fetchImage(snap.image) : null;
+  const files = [];
+  if (imageBuffer) {
+    files.push(new AttachmentBuilder(imageBuffer, { name: IMAGE_FILE_NAME }));
+    embed.setImage(`attachment://${IMAGE_FILE_NAME}`);
+  }
+
+  // X（旧Twitter）の投稿画面を、文章入り状態で開くリンク
+  const TYPE_JA = {
+    "Snapshot": "スナップショット",
+    "Pre-release": "プレリリース",
+    "Release Candidate": "リリース候補",
+    "Preview": "プレビュー"
+  };
+  const typeJa = TYPE_JA[snap.type] ?? snap.type;
+  // ハッシュタグには空白やハイフンが使えないので詰める（例: "Pre-release" → "PreRelease"）
+  const typeTag = "#" + snap.type
+    .split(/[\s-]+/)
+    .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+    .join("");
+  const tweetText = [
+    `📢 Minecraft ${typeJa} ${snap.id} が公開されました！✨`,
+    "",
+    `🔗 ${snap.url}`,
+    `#Minecraft ${typeTag}`
+  ].join("\n");
+  let tweetUrl = `https://x.com/intent/post?text=${encodeURIComponent(tweetText)}`;
+  // Discordのボタンに入るURLは512文字まで。超えたら装飾なしの短い文章にする
+  if (tweetUrl.length > 512) {
+    const shortText = `Minecraft ${snap.id}\n${snap.url}\n#Minecraft ${typeTag}`;
+    tweetUrl = `https://x.com/intent/post?text=${encodeURIComponent(shortText)}`;
+  }
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setStyle(ButtonStyle.Link)
+      .setLabel("ツイートする")
+      .setURL(tweetUrl)
+  );
 
   const msg = await channel.send({
     content: `<@&1522070352841277620>`,
-    embeds: [embed]
+    embeds: [embed],
+    components: [row],
+    files
   });
 
+  // 画像が取れなかったときは、あとで取りに行ってメッセージに追加する
+  if (!imageBuffer && snap.image) retryAddImage(msg, embed, snap.image);
+
   await msg.crosspost().catch(err => console.error("公開エラー:", err.message));
+}
+
+// ========== 記事画像 ==========
+const IMAGE_FILE_NAME = "minecraft-article.jpg";
+const IMAGE_RETRY_INTERVAL = 5 * 60 * 1000; // 5分おきに
+const IMAGE_RETRY_MAX = 12;                 // 最大12回（約1時間）
+
+async function fetchImage(url) {
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "User-Agent": YOUTUBE_HEADERS["User-Agent"],
+        "Accept": "image/avif,image/webp,image/*,*/*;q=0.8",
+        "Referer": "https://www.minecraft.net/"
+      }
+    });
+    if (!res.ok) {
+      console.log(`記事画像を取得できませんでした (HTTP ${res.status}):`, url);
+      return null;
+    }
+    if (!(res.headers.get("content-type") ?? "").startsWith("image/")) {
+      console.log("記事画像のURLが画像ではありませんでした:", url);
+      return null;
+    }
+    return Buffer.from(await res.arrayBuffer());
+  } catch (err) {
+    console.error("記事画像の取得エラー:", err.message);
+    return null;
+  }
+}
+
+function retryAddImage(msg, embed, imageUrl, attempt = 1) {
+  setTimeout(async () => {
+    const buffer = await fetchImage(imageUrl);
+    if (!buffer) {
+      if (attempt < IMAGE_RETRY_MAX) {
+        retryAddImage(msg, embed, imageUrl, attempt + 1);
+      } else {
+        console.log("記事画像の追加をあきらめました:", imageUrl);
+      }
+      return;
+    }
+    try {
+      embed.setImage(`attachment://${IMAGE_FILE_NAME}`);
+      await msg.edit({
+        embeds: [embed],
+        files: [new AttachmentBuilder(buffer, { name: IMAGE_FILE_NAME })]
+      });
+      console.log(`記事画像を追加しました（${attempt}回目の再試行）`);
+    } catch (err) {
+      console.error("記事画像の追加エラー:", err.message);
+    }
+  }, IMAGE_RETRY_INTERVAL);
 }
 
 client.login(TOKEN);
