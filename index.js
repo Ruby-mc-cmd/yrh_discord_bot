@@ -1,14 +1,12 @@
 import {
   Client, GatewayIntentBits, EmbedBuilder, PermissionFlagsBits, Partials,
   ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder, MessageFlags,
-  ActivityType
+  ActivityType, SlashCommandBuilder
 } from "discord.js";
 
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
-    GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.MessageContent,
     GatewayIntentBits.GuildMessageReactions,
     GatewayIntentBits.GuildMembers
   ],
@@ -17,6 +15,7 @@ const client = new Client({
 
 const TOKEN = process.env.TOKEN;
 const CHANNEL_ID = process.env.CHANNEL_ID;
+const GUILD_ID = process.env.GUILD_ID; // 指定するとそのサーバーにだけ登録（即時反映）。未指定ならグローバル登録
 const MC_CHANNEL_ID = "1519156682209497209";
 const PANEL_CHANNEL_ID = "1522069540308123780";
 
@@ -47,6 +46,8 @@ let latestSnapshot = null;
 client.once("clientReady", async () => {
   console.log(`Logged in as ${client.user.tag}`);
   setStatus("idle", "⏳ 起動中…");
+
+  await registerCommands();
 
   await checkYoutube();
   await checkMinecraft();
@@ -103,96 +104,143 @@ async function updateSubscriberStatus() {
   }
 }
 
-// ========== コマンド ==========
-client.on("messageCreate", async (message) => {
-  if (message.author.bot) return;
-  const content = message.content.trim();
+// ========== スラッシュコマンド ==========
+const COMMANDS = [
+  new SlashCommandBuilder()
+    .setName("panel")
+    .setDescription("ロール取得パネルをこのチャンネルに設置します（管理者のみ）")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .setDMPermission(false),
+  new SlashCommandBuilder()
+    .setName("video")
+    .setDescription("最新のYouTube動画を通知チャンネルに再送します（管理者のみ）")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .setDMPermission(false),
+  new SlashCommandBuilder()
+    .setName("snapshot")
+    .setDescription("最新のMinecraftバージョン通知をテスト表示します（メンション・公開なし）")
+    .setDMPermission(false),
+  new SlashCommandBuilder()
+    .setName("snappost")
+    .setDescription("最新のMinecraftバージョン通知を本番送信します（管理者のみ）")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .setDMPermission(false)
+].map(c => c.toJSON());
 
-  if (content === "!panel") {
-    if (!message.member.permissions.has(PermissionFlagsBits.Administrator)) {
-      await message.reply("このコマンドは管理者のみ使用できます");
-      return;
+async function registerCommands() {
+  try {
+    if (GUILD_ID) {
+      await client.application.commands.set(COMMANDS, GUILD_ID);
+      console.log(`スラッシュコマンドを登録しました（サーバー ${GUILD_ID}）`);
+    } else {
+      await client.application.commands.set(COMMANDS);
+      console.log("スラッシュコマンドを登録しました（グローバル。反映に時間がかかることがあります）");
     }
+  } catch (err) {
+    console.error("スラッシュコマンド登録エラー:", err.message);
+  }
+}
 
-    const guild = message.guild;
-    const role1 = guild.roles.cache.get("1522070132183269467");
-    const role2 = guild.roles.cache.get("1522070352841277620");
-
-    const embed = new EmbedBuilder()
-      .setColor(0x5865F2)
-      .setTitle("🎭 ロール取得パネル")
-      .setDescription(
-        "下のリアクションを押すと対応したロールが付与されます。\n" +
-        "もう一度押すとロールが外れます。\n\n" +
-        `❤️ → **${role1?.name ?? "不明なロール"}**\n` +
-        `🔔 → **${role2?.name ?? "不明なロール"}**`
-      )
-      .setFooter({ text: "リアクションはいつでも変更できます" });
-
-    const panel = await message.channel.send({ embeds: [embed] });
-
-    for (const emoji of Object.keys(ROLE_REACTIONS)) {
-      await panel.react(emoji);
-    }
-
-    await message.delete().catch(() => {});
+async function handleCommand(interaction) {
+  // 念のためサーバー側でも管理者チェック（コマンド定義の権限設定をサーバー管理者が変更しても守る）
+  const adminOnly = ["panel", "video", "snappost"];
+  if (adminOnly.includes(interaction.commandName) &&
+      !interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+    await interaction.reply({
+      content: "このコマンドは管理者のみ使用できます",
+      flags: MessageFlags.Ephemeral
+    });
     return;
   }
 
-  if (content === "!video") {
-    if (!latestVideo) {
-      await message.reply("動画データがまだありません");
-      return;
-    }
-    await sendVideo(latestVideo);
-    await message.reply("最新動画を送信しました");
-    return;
-  }
+  // 外部取得などで3秒を超えることがあるので、先に応答を保留する
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-  // 本番送信：Minecraft通知チャンネルにメンション・公開ありで送る（管理者のみ）
-  if (content === "!snappost") {
-    if (!message.member.permissions.has(PermissionFlagsBits.Administrator)) {
-      await message.reply("このコマンドは管理者のみ使用できます");
+  switch (interaction.commandName) {
+    case "panel": {
+      const guild = interaction.guild;
+      const role1 = guild.roles.cache.get("1522070132183269467");
+      const role2 = guild.roles.cache.get("1522070352841277620");
+
+      const embed = new EmbedBuilder()
+        .setColor(0x5865F2)
+        .setTitle("🎭 ロール取得パネル")
+        .setDescription(
+          "下のリアクションを押すと対応したロールが付与されます。\n" +
+          "もう一度押すとロールが外れます。\n\n" +
+          `❤️ → **${role1?.name ?? "不明なロール"}**\n` +
+          `🔔 → **${role2?.name ?? "不明なロール"}**`
+        )
+        .setFooter({ text: "リアクションはいつでも変更できます" });
+
+      const panel = await interaction.channel.send({ embeds: [embed] });
+      for (const emoji of Object.keys(ROLE_REACTIONS)) {
+        await panel.react(emoji);
+      }
+      await interaction.editReply(
+        panel.channelId === PANEL_CHANNEL_ID
+          ? "パネルを設置しました"
+          : `パネルを設置しました\n⚠️ ロール付与の対象チャンネルは <#${PANEL_CHANNEL_ID}> のみです。このチャンネルではリアクションしてもロールは付きません`
+      );
       return;
     }
-    try {
+
+    case "video": {
+      if (!latestVideo) {
+        await interaction.editReply("動画データがまだありません");
+        return;
+      }
+      await sendVideo(latestVideo);
+      await interaction.editReply("最新動画を送信しました");
+      return;
+    }
+
+    case "snappost": {
       const snap = await fetchLatestSnapshot();
       if (!snap) {
-        await message.reply("Minecraftのバージョン情報が見つかりませんでした");
+        await interaction.editReply("Minecraftのバージョン情報が見つかりませんでした");
         return;
       }
       await sendMinecraftPost(snap);
       lastSnapshotId = snap.id; // 自動通知と重複しないように記録
-      await message.reply(`${snap.id} の通知を <#${MC_CHANNEL_ID}> に送信しました`);
-    } catch (err) {
-      console.error("!snappost エラー:", err);
-      await message.reply(`送信に失敗しました\nエラー: \`${err.message}\``);
+      await interaction.editReply(`${snap.id} の通知を <#${MC_CHANNEL_ID}> に送信しました`);
+      return;
     }
-    return;
-  }
 
-  if (content === "!snap" || content === "!snapshot") {
-    try {
+    case "snapshot": {
       const snap = await fetchLatestSnapshot();
       if (!snap) {
-        await message.reply("Minecraftのバージョン情報が見つかりませんでした");
+        await interaction.editReply("Minecraftのバージョン情報が見つかりませんでした");
         return;
       }
       // テスト用：実行したチャンネルに送信（メンション・公開なし）
-      await sendMinecraftPost(snap, { channel: message.channel, test: true });
-    } catch (err) {
-      console.error("!snapshot エラー:", err);
-      await message.reply(`Minecraft情報の取得に失敗しました\nエラー: \`${err.message}\``);
+      await sendMinecraftPost(snap, { channel: interaction.channel, test: true });
+      await interaction.editReply(`${snap.id} のテスト通知を送信しました`);
+      return;
     }
-    return;
   }
-});
+}
 
 // ========== ボタン ==========
 const BUTTON_TOGGLE_NOTIFY = "mc_toggle_notify";
 const MC_NOTIFY_ROLE_ID = "1522070352841277620";
 
 client.on("interactionCreate", async (interaction) => {
+  if (interaction.isChatInputCommand()) {
+    try {
+      await handleCommand(interaction);
+    } catch (err) {
+      console.error(`/${interaction.commandName} エラー:`, err);
+      const msg = `処理に失敗しました\nエラー: \`${err.message}\``;
+      if (interaction.deferred || interaction.replied) {
+        await interaction.editReply(msg).catch(() => {});
+      } else {
+        await interaction.reply({ content: msg, flags: MessageFlags.Ephemeral }).catch(() => {});
+      }
+    }
+    return;
+  }
+
   if (!interaction.isButton()) return;
 
   try {
